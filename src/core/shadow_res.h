@@ -5,6 +5,10 @@
 #include <windows.h>
 #include <d3d11.h>
 
+// Shadow twins require both caster and receiver bind hooks even when SMAA,
+// supersampling and sharpening are off. A settings-matrix regression exercises
+// that hook selection independently of the post-processing options.
+//
 // Higher-resolution shadow maps on Ayesha, by allocating a mod-owned twin
 // beside the engine's own map rather than by resizing anything the engine
 // created.

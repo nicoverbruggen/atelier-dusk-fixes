@@ -201,7 +201,8 @@ void d3d11InstallHooks(ID3D11Device* device, ID3D11DeviceContext* context) {
   // below. Naming it here is what keeps `DUSK_SSAA=200` with everything else
   // off from installing nothing and reporting nothing.
   if (!highRes.createTexture2D && !highRes.rasterCorrection &&
-      !smaaPreUiEnabled() && !ssaaActive() && !sharpenEnabled())
+      !smaaPreUiEnabled() && !ssaaActive() && !sharpenEnabled() &&
+      !shadowResWanted())
     return;
 
   // The Phyre module initializes MinHook for Ayesha, but this subsystem is the
@@ -277,7 +278,10 @@ void d3d11InstallHooks(ID3D11Device* device, ID3D11DeviceContext* context) {
   // Sharpening rides the same bind detour: it needs the pre-UI anchor, and the
   // anchor is fed from OMSetRenderTargets. Leaving it out here is how a
   // sharpening-only session installed nothing and reported nothing.
-  if (smaaPreUiEnabled() || ssaaActive() || sharpenEnabled())
+  // Shadow twins use these same caster and receiver binds even with all
+  // post-processing disabled.
+  if (smaaPreUiEnabled() || ssaaActive() || sharpenEnabled() ||
+      shadowResWanted())
     append(kScenePassHooks,
            int(sizeof(kScenePassHooks) / sizeof(kScenePassHooks[0])));
   if (shadowResWanted())

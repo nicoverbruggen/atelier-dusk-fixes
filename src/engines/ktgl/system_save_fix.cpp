@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 
 #include "system_save_fix.h"
 #include "../../core/game.h"
@@ -195,7 +196,9 @@ bool loadTargetHasContent(uintptr_t self, char* shown, size_t shownBytes) {
   wchar_t path[kMaxChars + 1] = {};
   std::memcpy(path, reinterpret_cast<const void*>(self + kLoadPath),
               sizeof(wchar_t) * kMaxChars);
-  path[kMaxChars] = L'\0';
+  // Never query a truncated prefix as though it were the opened file.
+  if (!std::wmemchr(path, L'\0', kMaxChars))
+    return true;
   if (!path[0])
     return true;
 
@@ -207,8 +210,14 @@ bool loadTargetHasContent(uintptr_t self, char* shown, size_t shownBytes) {
                         nullptr);
 
   WIN32_FILE_ATTRIBUTE_DATA info = {};
-  if (!GetFileAttributesExW(path, GetFileExInfoStandard, &info))
-    return false;   // nothing is there to protect
+  if (!GetFileAttributesExW(path, GetFileExInfoStandard, &info)) {
+    const DWORD error = GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+      return false;
+    log("SYSSAVE cannot inspect load target, error=", std::dec, error,
+        "; protecting system data until a successful load");
+    return true;
+  }
   return ((uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow) != 0;
 }
 

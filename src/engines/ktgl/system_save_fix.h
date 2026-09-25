@@ -6,6 +6,12 @@
 
 #include "ktgl.h"
 
+// An attribute-query failure establishes absence only for FILE_NOT_FOUND or
+// PATH_NOT_FOUND. Other errors, and paths that cannot be copied completely,
+// retain save protection until a successful load. Failure-injection tests of
+// the load/save detours cover denied access, sharing violations, missing and
+// empty files, truncated paths, and successful recovery without running a game.
+//
 // Stops Escha & Logy and Shallie accepting empty save-data loads as successful,
 // and stops a failed system-data load from destroying the healthy file later.
 //

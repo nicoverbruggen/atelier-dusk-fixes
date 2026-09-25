@@ -8,6 +8,10 @@
 // Shadow twins require both caster and receiver bind hooks even when SMAA,
 // supersampling and sharpening are off. A settings-matrix regression exercises
 // that hook selection independently of the post-processing options.
+// Failed twin-view allocations remain retryable; only a resource with no twin
+// enters the negative cache. A D3D11 failure-injection regression verifies
+// repeated failures followed by successful creation and cached reuse.
+// While allocation keeps failing, caster and receiver fallback can still differ.
 //
 // Higher-resolution shadow maps on Ayesha, by allocating a mod-owned twin
 // beside the engine's own map rather than by resizing anything the engine

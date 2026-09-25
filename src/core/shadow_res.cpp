@@ -75,7 +75,9 @@ ID3D11Resource* twinOf(ID3D11Resource* host) {
 // itself so the second and later binds cost one GetPrivateData. `create` builds
 // the view; the two callers differ only in which D3D entry point that is.
 template <typename View, typename Create>
-View* twinViewOf(View* hostView, Create create) {
+View* twinViewOf(View* hostView, Create create, bool* noTwin = nullptr) {
+  if (noTwin)
+    *noTwin = false;
   View* twinView = nullptr;
   UINT size = sizeof(twinView);
   if (SUCCEEDED(hostView->GetPrivateData(IID_ShadowResTwinView, &size,
@@ -87,8 +89,11 @@ View* twinViewOf(View* hostView, Create create) {
   ID3D11Resource* twinRes = twinOf(hostRes);
   if (hostRes)
     hostRes->Release();
-  if (!twinRes)
+  if (!twinRes) {
+    if (noTwin)
+      *noTwin = true;
     return nullptr;
+  }
 
   ID3D11Device* device = nullptr;
   hostView->GetDevice(&device);
@@ -102,7 +107,7 @@ View* twinViewOf(View* hostView, Create create) {
     static std::atomic<bool> reported{false};
     if (!reported.exchange(true, std::memory_order_relaxed))
       log("SHADOWRES twin view creation FAILED hr=0x", std::hex, hr,
-          std::dec, "; this map keeps the vanilla path");
+          std::dec, "; this view uses the original map and will retry later");
     return nullptr;
   }
   twinRes->Release();
@@ -293,6 +298,7 @@ bool shadowResSubstituteSrvs(UINT numViews,
       if (g_negativeViews.count(reinterpret_cast<uintptr_t>(out[i])))
         continue;
     }
+    bool noTwin = false;
     ID3D11ShaderResourceView* twinSrv = twinViewOf(
       out[i], [](ID3D11ShaderResourceView* host, ID3D11Device* device,
                  ID3D11Resource* res, ID3D11ShaderResourceView** result) {
@@ -302,11 +308,11 @@ bool shadowResSubstituteSrvs(UINT numViews,
         D3D11_SHADER_RESOURCE_VIEW_DESC desc = {};
         host->GetDesc(&desc);
         return device->CreateShaderResourceView(res, &desc, result);
-      });
+      }, &noTwin);
     if (twinSrv) {
       out[i] = twinSrv;   // retained; the caller releases after forwarding
       any = true;
-    } else {
+    } else if (noTwin) {
       std::lock_guard lock(g_negativeMutex);
       g_negativeViews.insert(reinterpret_cast<uintptr_t>(views[i]));
     }

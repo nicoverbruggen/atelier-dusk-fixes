@@ -19,6 +19,11 @@
 //                                 that file with no clamping of its own
 //                                 so there is nothing here worth patching.
 //
+// Automatic resolution checks all coupled render/display writes before starting
+// either launcher or game. Failed persistence stops this launch, including the
+// stock-launcher fallback. Standalone tests inject failure at each keyed write
+// and verify normal and repeated starts for both engine policies.
+//
 // Everything else that loads it just gets the two forwarded GDI entry points.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -167,8 +172,8 @@ bool skipLauncherRequested() {
 // both safer and more honest: the game reads it itself, so the resolution is
 // real rather than something the mod imposes on top.
 //
-// Read-only on dusk-fix.ini for the reason given on skipLauncherRequested; only
-// Setting.ini is written, and only when it already exists.
+// Automatic KTGL resolution updates both Setting.ini and dusk-fix.ini.
+// Nothing is written unless Setting.ini already exists.
 bool autoResolutionRequested() {
   std::array<wchar_t, 32768> ini = { };
   if (!pathInGameDirectory(L"dusk-fix.ini", ini))
@@ -180,9 +185,9 @@ bool autoResolutionRequested() {
          value[0] == L'y' || value[0] == L'Y';
 }
 
-void applyAutoResolution(bool ssaaScalesGameIni) {
+bool applyAutoResolution(bool ssaaScalesGameIni) {
   if (!autoResolutionRequested())
-    return;
+    return true;
   DEVMODEW mode = { };
   mode.dmSize = sizeof(mode);
   unsigned width = 0, height = 0;
@@ -196,11 +201,11 @@ void applyAutoResolution(bool ssaaScalesGameIni) {
     if (cx > 0 && cy > 0) { width = unsigned(cx); height = unsigned(cy); }
   }
   if (!width || !height)
-    return;
+    return true;
   std::array<wchar_t, 32768> settings = { };
   if (!pathInGameDirectory(L"Setting.ini", settings) ||
       GetFileAttributesW(settings.data()) == INVALID_FILE_ATTRIBUTES)
-    return;
+    return true;
 
   // A 16:9 base: always on PhyreEngine, and on KTGL only in a window, where the
   // back buffer then comes out 16:9 and that engine's fit pass declines on its
@@ -244,39 +249,68 @@ void applyAutoResolution(bool ssaaScalesGameIni) {
     }
   }
 
-  // A refused write leaves that field at whatever it already held, which is a
-  // resolution the game can still use, so each one stands or falls on its own
-  // and none of them is worth abandoning the rest for.
+  // Render and display dimensions are one setting. A partial write must not
+  // start a game with a mixture of old and new values. The caller stops launch
+  // on failure; the next successful attempt rewrites the entire set.
+  bool writesOk = true;
+  auto write = [&](const wchar_t* section, const wchar_t* key,
+                   const wchar_t* value, const wchar_t* file) {
+    if (!WritePrivateProfileStringW(section, key, value, file))
+      writesOk = false;
+  };
   wchar_t value[16] = { };
   wsprintfW(value, L"%u", renderWidth);
-  WritePrivateProfileStringW(L"Graphics", L"ScreenWidth", value,
+  write(L"Graphics", L"ScreenWidth", value,
                              settings.data());
   wsprintfW(value, L"%u", renderHeight);
-  WritePrivateProfileStringW(L"Graphics", L"ScreenHeight", value,
+  write(L"Graphics", L"ScreenHeight", value,
                              settings.data());
 
   if (ssaaScalesGameIni && ini[0]) {
     if (percent > 100) {
       wsprintfW(value, L"%u", width);
-      WritePrivateProfileStringW(
+      write(
         L"Rendering", L"DisplayWidth", value, ini.data());
       wsprintfW(value, L"%u", height);
-      WritePrivateProfileStringW(
+      write(
         L"Rendering", L"DisplayHeight", value, ini.data());
     } else {
-      WritePrivateProfileStringW(
+      write(
         L"Rendering", L"DisplayWidth", nullptr, ini.data());
-      WritePrivateProfileStringW(
+      write(
         L"Rendering", L"DisplayHeight", nullptr, ini.data());
     }
     const int configured = GetPrivateProfileIntW(
       L"Rendering", L"Supersampling", 100, ini.data());
     if (configured != int(percent)) {
       wsprintfW(value, L"%u", percent);
-      WritePrivateProfileStringW(
+      write(
         L"Rendering", L"Supersampling", value, ini.data());
     }
   }
+  // Wine may report a cache-flush failure after persisting the keys. Check
+  // their final values below, as the settings GUI does.
+  WritePrivateProfileStringW(nullptr, nullptr, nullptr, settings.data());
+  if (ssaaScalesGameIni && ini[0])
+    WritePrivateProfileStringW(nullptr, nullptr, nullptr, ini.data());
+  if (!writesOk)
+    return false;
+  if (GetPrivateProfileIntW(L"Graphics", L"ScreenWidth", 0,
+                            settings.data()) != renderWidth ||
+      GetPrivateProfileIntW(L"Graphics", L"ScreenHeight", 0,
+                            settings.data()) != renderHeight)
+    return false;
+  if (ssaaScalesGameIni && ini[0]) {
+    const UINT absent = UINT(-1);
+    if (GetPrivateProfileIntW(L"Rendering", L"DisplayWidth", -1, ini.data()) !=
+          (percent > 100 ? width : absent) ||
+        GetPrivateProfileIntW(L"Rendering", L"DisplayHeight", -1, ini.data()) !=
+          (percent > 100 ? height : absent) ||
+        GetPrivateProfileIntW(L"Rendering", L"Supersampling", 100, ini.data()) !=
+          percent)
+      return false;
+  }
+  return true;
 }
 
 struct DuskGame {
@@ -414,17 +448,13 @@ void runOriginalEntryPoint() {
 //
 // ALL OF THIS IS FILE WORK: two profile reads and up to three file-attribute
 // queries, and on the KTGL games applyAutoResolution adds a display
-// enumeration and five profile writes. armRedirect runs from DllMain, so doing
+// enumeration and coupled profile writes before target selection.
+// armRedirect runs from DllMain, so doing
 // it there put every one of those under the loader lock. Nothing about them
 // needs to happen that early -- their only ordering requirement is that they
 // precede the target starting, and this does.
 bool resolveStartTarget() {
   g_startsGame = skipLauncherRequested();
-  // Before either target starts. With SkipLauncher this is the only chance to
-  // follow the display at all; without it the window is about to re-resolve the
-  // same value anyway, so doing it here as well keeps one code path rather than
-  // two.
-  applyAutoResolution(g_game && g_game->ssaaScalesGameIni);
   if (g_startsGame)
     return g_game && resolveGameExecutable(*g_game, g_startTarget);
   return pathInGameDirectory(L"dusk-fix-launcher.exe", g_startTarget) &&
@@ -443,6 +473,14 @@ void redirectedEntryPoint() {
   // jump is then still live and calling it comes straight back here.
   if (!restoreEntryPoint())
     ExitProcess(1);
+
+  if (!applyAutoResolution(g_game && g_game->ssaaScalesGameIni)) {
+    MessageBoxW(nullptr,
+      L"The resolution settings could not be saved. Check that Setting.ini "
+      L"and dusk-fix.ini are writable, then start the launcher again.",
+      L"Atelier Dusk Fix", MB_OK | MB_ICONERROR);
+    ExitProcess(1);
+  }
 
   // No target: the mod is partially installed, or the game folder does not hold
   // what SkipLauncher asked for. The launcher comes up exactly as it would

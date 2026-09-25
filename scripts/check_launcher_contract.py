@@ -41,7 +41,7 @@ def main():
         # desktop base and saved factor. Reading the already-multiplied game ini
         # back as the base would compound the scale on every redirected start.
         for token in (
-            "void applyAutoResolution(bool ssaaScalesGameIni)",
+            "bool applyAutoResolution(bool ssaaScalesGameIni)",
             "candidateWidth = uint64_t(width) * candidate / 100",
             "candidateHeight = uint64_t(height) * candidate / 100",
             "L\"DisplayWidth\", value, ini.data()",
@@ -52,6 +52,16 @@ def main():
                 raise ValueError(
                     "redirected auto-resolution is no longer idempotent: " + token
                 )
+
+        entry = require(r"void redirectedEntryPoint\(\) \{(.*?)\n\}", PROXY,
+                        "redirected entry point").group(1)
+        failure = require(
+            r"if \(!applyAutoResolution\(.*?\)\) \{(.*?)\n  \}", entry,
+            "automatic-resolution failure gate",
+        )
+        if "ExitProcess(1)" not in failure.group(1) or \
+                failure.start() > entry.index("resolveStartTarget()"):
+            raise ValueError("partial resolution writes can still start a target")
 
         arm = require(r"bool armRedirect\(\) \{(.*?)\n\}", PROXY,
                       "armRedirect").group(1)

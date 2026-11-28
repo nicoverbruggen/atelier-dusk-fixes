@@ -54,6 +54,7 @@ void installPhyreCaptureSize(BYTE* base, uint8_t build) {
   // the same allocator build the scene and blur targets.
   const bool english = build == BuildEnglish;
   BYTE* allocator = base + (english ? 0x55c380 : 0x57e880);
+  // The thunk jumps to the allocator with the manager's return address (call + 5).
   const BYTE* call = base + (english ? 0x512f2 : 0x51a02);
   constexpr std::array<BYTE, 16> prologue = {
     0x48, 0x83, 0xec, 0x58, 0x8b, 0x84, 0x24, 0x90,

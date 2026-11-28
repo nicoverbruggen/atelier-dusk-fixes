@@ -56,7 +56,7 @@ constexpr UINT kBlurHeight   = 540;
 
 bool g_fixEnabled = false;
 bool g_censusEnabled = false;
-bool g_installed = false;
+std::atomic<bool> g_installed{false};
 
 // Width and height are one fact, so publish them in one atomic value. Separate
 // relaxed atomics allowed a reader to observe the width from one publication
@@ -220,14 +220,16 @@ bool looksLikeMainTarget(const D3D11_TEXTURE2D_DESC& desc) {
          uint64_t(desc.Width) * 9 == uint64_t(desc.Height) * 16;
 }
 
-// The engine's hard-coded full-size target: exactly 1920x1080, bound as a
-// render target or depth-stencil, and created empty. The initial-data check is
-// what keeps a texture that merely happens to be that size -- a loaded image,
-// say -- from being caught by accident.
-bool isPinnedFullTarget(const D3D11_TEXTURE2D_DESC& desc,
-                        const D3D11_SUBRESOURCE_DATA* data) {
-  return !data && isTarget(desc) &&
-         desc.Width == kPinnedWidth && desc.Height == kPinnedHeight;
+// The pinned scene targets and a frame capture requested at 1080p qualify
+// for the same enlargement. The capture allocator also needs this size.
+bool enlargeFullSize(UINT& width, UINT& height,
+                     UINT sceneWidth, UINT sceneHeight) {
+  if (width != kPinnedWidth || height != kPinnedHeight ||
+      sceneWidth <= width || sceneHeight <= height)
+    return false;
+  width = sceneWidth;
+  height = sceneHeight;
+  return true;
 }
 
 // The half-size blur target, carried over from the Arland implementation where
@@ -286,9 +288,8 @@ HRESULT STDMETHODCALLTYPE hookedCreateTexture2D(
       // 1080p display at 200% wants the enlargement even though its main size
       // does not exceed the pinned one.
       if (haveScene && sceneWidth > kPinnedWidth && sceneHeight > kPinnedHeight) {
-        if (isPinnedFullTarget(local, initialData)) {
-          local.Width = sceneWidth;
-          local.Height = sceneHeight;
+        if (!initialData && isTarget(local) &&
+            enlargeFullSize(local.Width, local.Height, sceneWidth, sceneHeight)) {
           action = supersampled ? "resizedFull+ssaa" : "resizedFull";
         } else if (isPinnedBlurTarget(local, initialData)) {
           // The blur ladder is defined relative to the scene it blurs, not to
@@ -753,6 +754,14 @@ void highResNoteImmediateContext(ID3D11DeviceContext* context) {
   // summary reporting "nothing found" after a failed install would be
   // indistinguishable from one reporting a genuinely quiet frame.
   g_installed = true;
+}
+
+bool highResFullTargetSize(UINT& width, UINT& height) {
+  UINT sceneWidth = 0;
+  UINT sceneHeight = 0;
+  return g_installed && g_fixEnabled &&
+         highResSceneSize(&sceneWidth, &sceneHeight) &&
+         enlargeFullSize(width, height, sceneWidth, sceneHeight);
 }
 
 bool highResSceneSize(unsigned int* width, unsigned int* height) {

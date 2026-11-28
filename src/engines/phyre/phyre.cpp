@@ -18,9 +18,11 @@
 #include "field_collision_fix.h"
 #include "worker_idle_sleep.h"
 #include "scene_target.h"
+#include "ssaa_policy.h"
 #include "worldmap_fix.h"
 #include "../../core/game.h"
 #include "../../core/mix_card.h"
+#include "../../core/supersample.h"
 #include "../../core/pad_rescan.h"
 #include "../../core/log.h"
 #include "../../../vendor/minhook/include/MinHook.h"
@@ -123,9 +125,11 @@ bool initializePhyreFixes() {
       atfix::featureEnabled(atfix::Feature::SkipIntroMovie);
     const bool wantSynthRate =
       atfix::featureEnabled(atfix::Feature::SynthesisAnimationRate);
+    const bool wantCaptureSize = atfix::ssaaConfigured() &&
+      atfix::featureEnabled(atfix::Feature::HighResRendering);
     const bool wantAddressFix =
       wantCache || wantVerify || wantField || wantWorldMap || wantLogoSkip ||
-      wantMovieSkip || wantSynthRate;
+      wantMovieSkip || wantSynthRate || wantCaptureSize;
     if (wantAddressFix) {
       // ALREADY_INITIALIZED is a success here. DllMain initializes MinHook for
       // the window-background fix, which has to be in place before the game
@@ -137,6 +141,9 @@ bool initializePhyreFixes() {
         return false;
       }
     }
+
+    if (wantCaptureSize)
+      atfix::installPhyreCaptureSize(g_base, g_game->exeBuild);
 
     if (wantCache || wantVerify)
       installAtlasFix(g_base, *g_game, wantCache, wantVerify);

@@ -101,6 +101,10 @@ bool highResMainSize(unsigned int* width, unsigned int* height);
 // and enabling one turned the other off. One definition, used by both.
 bool highResSceneSize(unsigned int* width, unsigned int* height);
 
+// Apply the installed resize to the dimensions of a known empty full-screen
+// render target before its owner records them. Returns true on a resize.
+bool highResFullTargetSize(UINT& width, UINT& height);
+
 // The size the swap chain was actually created at. False before one exists.
 //
 // Exposed for the KTGL present-clamp route, where it IS the display size and so

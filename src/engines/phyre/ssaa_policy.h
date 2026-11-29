@@ -18,12 +18,14 @@ namespace atfix {
 const SsaaPolicy& phyreSsaaPolicy();
 
 // PeFrameCapture binds capTexture to the manager's frame capture target.
-// Its allocator records the requested dimensions in the wrapper that supplies
+// The main menu and shop request a separate capture through Ipu. Ipu binds
+// its own target to rttTexture, then samples it as colorMap. Both targets
+// use the same allocator, which records the dimensions in the wrapper that supplies
 // the copy rectangles. At 1080p, resizing only the D3D texture leaves a
 // 1920x1080 copy in a 2880x1620 or 3840x2160 target. Sampling the whole
 // target then shows the copy in the upper left.
 //
-// Give this allocation the same dimensions at both layers. With unequal
+// Give each capture the same dimensions at both layers. With unequal
 // rectangles the engine samples the full source in normalized coordinates
 // and draws across the destination. This also covers an offscreen source
 // whose own wrapper still reports 1080p. The game's swap chain requests

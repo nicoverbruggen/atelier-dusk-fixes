@@ -18,16 +18,20 @@ using CreateTarget = void* (STDMETHODCALLTYPE*)(void*, UINT, UINT, UINT,
                                                 UINT, UINT, UINT);
 CreateTarget originalCreateTarget = nullptr;
 const BYTE* captureCaller = nullptr;
+const BYTE* ipuCaptureCaller = nullptr;
 
 void* STDMETHODCALLTYPE createTarget(void* owner, UINT width, UINT height,
                                      UINT levels, UINT format, UINT sampleMode,
                                      UINT formatVariant) {
-  const bool resized = duskReturnAddress() == captureCaller &&
+  const void* caller = duskReturnAddress();
+  const bool resized = (caller == captureCaller || caller == ipuCaptureCaller) &&
                        highResFullTargetSize(width, height);
   void* target = originalCreateTarget(owner, width, height, levels, format,
                                       sampleMode, formatVariant);
   if (resized && target)
-    log("SSAA: frame capture allocated at ", std::dec, width, "x", height);
+    log(caller == ipuCaptureCaller ? "SSAA: Ipu rttTexture allocated at "
+                                   : "SSAA: frame capture allocated at ",
+        std::dec, width, "x", height);
   return target;
 }
 
@@ -50,12 +54,13 @@ bool compositeViewportSize(ID3D11DeviceContext* context, unsigned int* width,
 }  // namespace
 
 void installPhyreCaptureSize(BYTE* base, uint8_t build) {
-  // The manager stores this allocator's result at +0x268. Other calls to
-  // the same allocator build the scene and blur targets.
+  // The manager stores capTexture at +0x268. Ipu stores the backing target
+  // for rttTexture at +0xa8. Scene and blur targets use this allocator too.
   const bool english = build == BuildEnglish;
   BYTE* allocator = base + (english ? 0x55c380 : 0x57e880);
-  // The thunk jumps to the allocator with the manager's return address (call + 5).
+  // The thunk jumps to the allocator with the caller's return address (call + 5).
   const BYTE* call = base + (english ? 0x512f2 : 0x51a02);
+  const BYTE* ipuCall = base + (english ? 0x283f30 : 0x28bf60);
   constexpr std::array<BYTE, 16> prologue = {
     0x48, 0x83, 0xec, 0x58, 0x8b, 0x84, 0x24, 0x90,
     0x00, 0x00, 0x00, 0xc6, 0x44, 0x24, 0x48, 0x00,
@@ -74,6 +79,16 @@ void installPhyreCaptureSize(BYTE* base, uint8_t build) {
     return;
   }
   captureCaller = call + 5;
+  constexpr std::array<BYTE, 12> englishIpuCall = {
+    0xe8, 0xb0, 0xa9, 0xd8, 0xff, 0x49, 0x89, 0x85, 0xa8, 0x00, 0x00, 0x00,
+  };
+  constexpr std::array<BYTE, 12> multilingualIpuCall = {
+    0xe8, 0xdc, 0xff, 0xd7, 0xff, 0x49, 0x89, 0x85, 0xa8, 0x00, 0x00, 0x00,
+  };
+  if (matches(ipuCall, english ? englishIpuCall : multilingualIpuCall))
+    ipuCaptureCaller = ipuCall + 5;
+  else
+    log("SSAA: Ipu capture call site differs; skipping rttTexture resize");
   if (!installMinHookDetour(allocator, reinterpret_cast<void*>(&createTarget),
                             reinterpret_cast<void**>(&originalCreateTarget)))
     log("SSAA: could not install the frame capture size fix");
